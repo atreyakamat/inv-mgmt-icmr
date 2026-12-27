@@ -9,9 +9,8 @@ name: Nightly database backup
 #   BACKUP_AGE_PUBLIC_KEY  the `age1...` public key from `age-keygen -o backup.key`
 #                          (keep backup.key offline; it is the only way to restore)
 #
-# Restore:
-#   age -d -i backup.key inventory-<stamp>.dump.age > inventory.dump
-#   pg_restore --no-owner -d "$TARGET_DB_URL" inventory.dump
+# Restore: see "Backups" in README.md. CI rehearses it on every pull request
+# with scripts/backup/rehearse.sh.
 #
 # Each run also prints the audit log's latest seal (entry number + hash) in the
 # job log. GitHub keeps that log outside the database, so if the audit log is
@@ -29,38 +28,28 @@ jobs:
     runs-on: ubuntu-latest
     timeout-minutes: 15
     steps:
+      - uses: actions/checkout@v4
+
       - name: Check secrets
         env:
           SUPABASE_DB_URL: ${{ secrets.SUPABASE_DB_URL }}
           BACKUP_AGE_PUBLIC_KEY: ${{ secrets.BACKUP_AGE_PUBLIC_KEY }}
-        run: |
-          [ -n "$SUPABASE_DB_URL" ] || { echo "::error::SUPABASE_DB_URL secret is not set"; exit 1; }
-          [ -n "$BACKUP_AGE_PUBLIC_KEY" ] || { echo "::error::BACKUP_AGE_PUBLIC_KEY secret is not set"; exit 1; }
+        run: bash scripts/backup/check-config.sh
 
       - name: Install PostgreSQL 17 client and age
-        run: |
-          sudo apt-get update -qq
-          sudo apt-get install -y -qq postgresql-common age >/dev/null
-          sudo /usr/share/postgresql-common/pgdg/apt.postgresql.org.sh -y >/dev/null
-          sudo apt-get install -y -qq postgresql-client-17 >/dev/null
+        run: bash scripts/backup/install-tools.sh
 
       - name: Dump and encrypt inventory schema
         env:
           SUPABASE_DB_URL: ${{ secrets.SUPABASE_DB_URL }}
           BACKUP_AGE_PUBLIC_KEY: ${{ secrets.BACKUP_AGE_PUBLIC_KEY }}
-        run: |
-          set -euo pipefail
-          stamp=$(date -u +%Y%m%d-%H%M)
-          pg_dump "$SUPABASE_DB_URL" --schema=inventory --schema=inventory_private --no-owner --no-privileges \
-            --format=custom --compress=9 \
-          | age -r "$BACKUP_AGE_PUBLIC_KEY" -o "inventory-$stamp.dump.age"
-          echo "encrypted backup: $(du -h "inventory-$stamp.dump.age" | cut -f1)"
+        run: bash scripts/backup/dump.sh
 
       - name: Record the audit seal
         env:
           SUPABASE_DB_URL: ${{ secrets.SUPABASE_DB_URL }}
         run: |
-          psql "$SUPABASE_DB_URL" -At -c \
+          /usr/lib/postgresql/17/bin/psql "$SUPABASE_DB_URL" -At -c \
             "select 'audit seal: entry ' || seq || ', hash ' || encode(hash, 'hex') from inventory_private.audit_head"
 
       - name: Keep encrypted dump

@@ -160,7 +160,31 @@ In Supabase → Authentication → URL configuration, add the site URL and
 
 ## Backups
 
-`.github/workflows/db-backup.yml` dumps the `inventory` schema nightly,
-encrypts it with [age](https://age-encryption.org) and keeps it as a 90-day
-workflow artifact. It needs two repository secrets: `SUPABASE_DB_URL` and
-`BACKUP_AGE_PUBLIC_KEY`. The matching private key stays offline with the owner.
+`.github/workflows/db-backup.yml` dumps the `inventory` and `inventory_private`
+schemas nightly, encrypts them with [age](https://age-encryption.org) and keeps
+the file as a 90-day workflow artifact. **It does nothing until both repository
+secrets exist** (Settings → Secrets and variables → Actions):
+
+| Secret | Value |
+| --- | --- |
+| `SUPABASE_DB_URL` | Supabase → Connect → **Session pooler** connection string (port 5432), with the database password filled in. The direct connection does not work from GitHub. |
+| `BACKUP_AGE_PUBLIC_KEY` | The `age1...` public key that `age-keygen -o backup.key` prints. Keep `backup.key` offline, in two places: it is the only way to open a backup. |
+
+Then run it once by hand: Actions → Nightly database backup → Run workflow.
+GitHub switches the schedule off after 60 days without a commit; the same page
+has the button to turn it back on.
+
+To restore into a project that already has the login accounts:
+
+```bash
+age -d -i backup.key inventory-<stamp>.dump.age > inventory.dump
+pg_restore --no-owner --exit-on-error -d "$TARGET_DB_URL" inventory.dump
+```
+
+Login accounts live in Supabase's own `auth` schema, which this app shares with
+another one, so they are **not** in the backup. In a new project, the accounts
+have to exist with the same ids first, and the `inventory_sync_profile_email`
+trigger and the grants in `supabase/migrations` have to be applied again.
+
+CI rehearses the dump, the encryption and the restore on a test database for
+every pull request (`scripts/backup/rehearse.sh`).
