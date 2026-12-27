@@ -60,6 +60,27 @@ jobs:
           echo "$out"
           echo "$out" | grep -q "ALL TESTS PASSED"
 
+  backup:
+    name: Backup rehearsal (dump, encrypt, restore)
+    runs-on: ubuntu-latest
+    timeout-minutes: 10
+    services:
+      postgres:
+        image: postgres:17
+        env:
+          POSTGRES_PASSWORD: ci
+        ports: ["5432:5432"]
+        options: >-
+          --health-cmd "pg_isready -U postgres" --health-interval 3s --health-retries 20
+    steps:
+      - uses: actions/checkout@v4
+      - name: Install PostgreSQL 17 client and age
+        run: bash scripts/backup/install-tools.sh
+      - name: Back up a test database and restore it
+        env:
+          PGPASSWORD: ci
+        run: bash scripts/backup/rehearse.sh
+
   offline-e2e:
     name: Offline stack + browser run-through
     runs-on: ubuntu-latest
